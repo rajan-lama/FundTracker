@@ -1,45 +1,83 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, Alert } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, RefreshControl } from 'react-native';
 import tw from '../../tw';
 import Svg, { Circle, LinearGradient, Stop, Defs } from 'react-native-svg';
-// NOTE: we will install 'expo-vector-icons' or 'react-native-svg' in the package.json if needed
 import { MaterialIcons } from '@expo/vector-icons';
-import { getTransactions, addTransaction } from '../database';
+import { getTransactions, getSetting } from '../database';
+import AddTransactionModal from '../components/AddTransactionModal';
+import { syncNow } from '../sync';
+import { categoryIcon } from '../categories';
 
 export default function DashboardScreen({ setCurrentScreen }) {
   const [spent, setSpent] = useState(0);
+  const [income, setIncome] = useState(0);
+  const [budget, setBudget] = useState(100);
   const [recentLogs, setRecentLogs] = useState([]);
-  const budget = 100; // Hardcoded daily budget
+  const [categoryStats, setCategoryStats] = useState([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [initialType, setInitialType] = useState('expense');
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     const logs = await getTransactions();
-    setRecentLogs(logs.slice(0, 3));
-    
+    const b = parseFloat(await getSetting('daily_budget', '100')) || 100;
+    setBudget(b);
+
     const today = new Date().toDateString();
-    let totalSpent = 0;
+    let spentTotal = 0;
+    let incomeTotal = 0;
+    const catMap = {};
     logs.forEach(l => {
-      if (new Date(l.date).toDateString() === today) totalSpent += l.amount;
+      if (new Date(l.date).toDateString() === today) {
+        if (l.type === 'income') incomeTotal += l.amount;
+        else spentTotal += l.amount;
+      }
+      if (l.type !== 'income') {
+        catMap[l.category] = (catMap[l.category] || 0) + l.amount;
+      }
     });
-    setSpent(totalSpent);
-  };
+
+    const stats = Object.entries(catMap)
+      .map(([category, amount]) => ({ category, amount }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 4);
+    setCategoryStats(stats);
+    setSpent(spentTotal);
+    setIncome(incomeTotal);
+    setRecentLogs(logs.slice(0, 5));
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
-  const handleAddTransaction = async (type) => {
-    if (type === 'Invoice') {
-      await addTransaction('Client Invoice', 'Income', Math.floor(Math.random() * 500) + 100);
-      Alert.alert('Invoice Created', 'A new invoice has been generated.');
-    } else {
-      await addTransaction('Payment Entry', 'Expense', Math.floor(Math.random() * 50) + 10);
-      Alert.alert('Payment Recorded', 'Your payment entry was logged.');
-    }
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadData();
+    setRefreshing(false);
+  };
+
+  const openAddModal = (type = 'expense') => {
+    setEditing(null);
+    setInitialType(type);
+    setModalVisible(true);
+  };
+
+  const openEditModal = (tx) => {
+    setEditing(tx);
+    setInitialType(tx.type);
+    setModalVisible(true);
+  };
+
+  const handleSaved = () => {
     loadData();
+    syncNow();
   };
 
   const percentage = Math.min((spent / budget) * 100, 100);
   const strokeDashoffset = 691 - (691 * (percentage / 100));
+  const maxCategory = categoryStats.length ? categoryStats[0].amount : 1;
 
   return (
     <SafeAreaView style={tw`flex-1 bg-surface`}>
@@ -57,7 +95,10 @@ export default function DashboardScreen({ setCurrentScreen }) {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={tw`px-6 pb-32 pt-4 bg-surface`}>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        contentContainerStyle={tw`px-6 pb-32 pt-4 bg-surface`}
+      >
         {/* Dashboard Hero Section */}
         <View style={tw`mb-12 relative flex-col items-center`}>
           <View style={tw`relative w-64 h-64 flex items-center justify-center`}>
@@ -96,6 +137,11 @@ export default function DashboardScreen({ setCurrentScreen }) {
 
           <View style={tw`flex-row gap-8 mt-8 w-full justify-center`}>
             <View style={tw`flex-col items-center`}>
+              <Text style={tw`text-[10px] uppercase text-on-surface-variant mb-1`}>Income</Text>
+              <Text style={tw`text-xl font-bold text-primary`}>+${income.toFixed(2)}</Text>
+            </View>
+            <View style={tw`w-[1px] h-10 bg-outline-variant opacity-20`} />
+            <View style={tw`flex-col items-center`}>
               <Text style={tw`text-[10px] uppercase text-on-surface-variant mb-1`}>Spent</Text>
               <Text style={tw`text-xl font-bold text-on-surface`}>${spent.toFixed(2)}</Text>
             </View>
@@ -111,95 +157,91 @@ export default function DashboardScreen({ setCurrentScreen }) {
         <View style={tw`mb-10`}>
           <View style={tw`flex-row justify-between items-end mb-6`}>
             <Text style={tw`text-xl font-bold text-on-surface`}>Categories</Text>
-            <TouchableOpacity>
+            <TouchableOpacity onPress={() => setCurrentScreen('transactions')}>
               <Text style={tw`text-xs font-bold text-primary uppercase tracking-wider`}>View Details</Text>
             </TouchableOpacity>
           </View>
 
-          <View style={tw`flex-row flex-wrap justify-between gap-y-4`}>
-            {/* Dining Card */}
-            <TouchableOpacity style={tw`w-[48%] bg-surface-container-lowest p-5 rounded-xl`}>
-              <View style={tw`flex-row justify-between items-start mb-4`}>
-                <View style={tw`w-10 h-10 bg-primary-container z-0 rounded-lg flex items-center justify-center opacity-20 absolute`} />
-                <View style={tw`w-10 h-10 rounded-lg flex items-center justify-center`}>
-                  <MaterialIcons name="restaurant" size={20} color={tw.color('primary')} />
-                </View>
-                <Text style={tw`text-[10px] font-black text-tertiary`}>-$24</Text>
-              </View>
-              <Text style={tw`font-bold text-sm text-on-surface`}>Dining</Text>
-              <View style={tw`w-full bg-primary-fixed-dim bg-opacity-30 h-[6px] rounded-full mt-3 overflow-hidden`}>
-                <View style={tw`bg-primary h-full rounded-full w-[75%]`} />
-              </View>
+          {categoryStats.length === 0 ? (
+            <TouchableOpacity onPress={() => openAddModal('expense')} style={tw`w-full bg-surface-container-lowest p-6 rounded-xl border border-dashed border-outline-variant`}>
+              <Text style={tw`text-center text-on-surface-variant font-semibold`}>
+                No expenses yet. Tap to add your first transaction.
+              </Text>
             </TouchableOpacity>
-
-            {/* Travel Card */}
-            <TouchableOpacity style={tw`w-[48%] bg-surface-container-lowest p-5 rounded-xl`}>
-              <View style={tw`flex-row justify-between items-start mb-4`}>
-                <View style={tw`w-10 h-10 bg-secondary-container rounded-lg flex items-center justify-center opacity-30 absolute`} />
-                <View style={tw`w-10 h-10 rounded-lg flex items-center justify-center`}>
-                  <MaterialIcons name="commute" size={20} color={tw.color('secondary')} />
-                </View>
-                <Text style={tw`text-[10px] font-black text-on-surface-variant`}>-$12</Text>
-              </View>
-              <Text style={tw`font-bold text-sm text-on-surface`}>Travel</Text>
-              <View style={tw`w-full bg-primary-fixed-dim bg-opacity-30 h-[6px] rounded-full mt-3 overflow-hidden`}>
-                <View style={tw`bg-primary h-full rounded-full w-[40%]`} />
-              </View>
-            </TouchableOpacity>
-
-            {/* Shopping Card */}
-            <TouchableOpacity style={tw`w-full bg-surface-container-low p-6 rounded-xl flex-row items-center`}>
-              <View style={tw`w-14 h-14 bg-surface-container-lowest rounded-full flex items-center justify-center mr-6`}>
-                <MaterialIcons name="shopping-bag" size={24} color={tw.color('primary')} />
-              </View>
-              <View style={tw`flex-1`}>
-                <View style={tw`flex-row justify-between items-center mb-1`}>
-                  <Text style={tw`font-bold text-on-surface`}>Shopping</Text>
-                  <Text style={tw`text-xs font-semibold text-on-surface-variant`}>$85.00 Left</Text>
-                </View>
-                <View style={tw`w-full bg-primary-fixed-dim bg-opacity-40 h-2 rounded-full overflow-hidden`}>
-                  <View style={tw`bg-primary h-full rounded-full w-[15%]`} />
-                </View>
-              </View>
-            </TouchableOpacity>
-          </View>
+          ) : (
+            <View style={tw`flex-row flex-wrap justify-between gap-y-4`}>
+              {categoryStats.map((cat, i) => {
+                const lastOdd = i === categoryStats.length - 1 && categoryStats.length % 2 === 1;
+                const barPct = Math.min((cat.amount / maxCategory) * 100, 100);
+                return (
+                  <TouchableOpacity
+                    key={cat.category}
+                    onPress={() => setCurrentScreen('transactions')}
+                    style={lastOdd ? tw`w-full bg-surface-container-lowest p-6 rounded-xl flex-row items-center` : tw`w-[48%] bg-surface-container-lowest p-5 rounded-xl`}
+                  >
+                    <View style={tw`flex-row items-center justify-between mb-4 ${lastOdd ? 'flex-1' : ''}`}>
+                      <View style={tw`w-10 h-10 bg-primary-container rounded-lg flex items-center justify-center opacity-30`}>
+                        <MaterialIcons name={categoryIcon(cat.category)} size={20} color={tw.color('primary')} />
+                      </View>
+                      <Text style={tw`text-[10px] font-black text-tertiary`}>-${cat.amount.toFixed(2)}</Text>
+                    </View>
+                    <View style={tw`${lastOdd ? 'ml-4 flex-1' : ''}`}>
+                      <Text style={tw`font-bold text-sm text-on-surface`}>{cat.category}</Text>
+                      <View style={tw`w-full bg-primary-fixed-dim bg-opacity-30 h-[6px] rounded-full mt-3 overflow-hidden`}>
+                        <View style={[tw`bg-primary h-full rounded-full`, { width: `${barPct}%` }]} />
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
         </View>
 
         <View style={tw`flex-row gap-4 mb-8`}>
-           <TouchableOpacity onPress={() => handleAddTransaction('Invoice')} style={tw`flex-1 flex-row justify-center items-center bg-primary py-3 rounded-xl shadow-sm`}>
-             <MaterialIcons name="request-quote" size={20} color={tw.color('on-primary')} style={tw`mr-2`} />
-             <Text style={tw`text-on-primary font-bold text-sm tracking-wide`}>New Invoice</Text>
+           <TouchableOpacity onPress={() => openAddModal('income')} style={tw`flex-1 flex-row justify-center items-center bg-primary py-3 rounded-xl shadow-sm`}>
+             <MaterialIcons name="trending-up" size={20} color={tw.color('on-primary')} style={tw`mr-2`} />
+             <Text style={tw`text-on-primary font-bold text-sm tracking-wide`}>Add Income</Text>
            </TouchableOpacity>
-           <TouchableOpacity onPress={() => handleAddTransaction('Payment')} style={tw`flex-1 flex-row justify-center items-center bg-surface-container-high py-3 rounded-xl shadow-sm`}>
-             <MaterialIcons name="payment" size={20} color={tw.color('on-surface')} style={tw`mr-2`} />
-             <Text style={tw`text-on-surface font-bold text-sm tracking-wide`}>Payment Entry</Text>
+           <TouchableOpacity onPress={() => openAddModal('expense')} style={tw`flex-1 flex-row justify-center items-center bg-surface-container-high py-3 rounded-xl shadow-sm`}>
+             <MaterialIcons name="trending-down" size={20} color={tw.color('on-surface')} style={tw`mr-2`} />
+             <Text style={tw`text-on-surface font-bold text-sm tracking-wide`}>Add Expense</Text>
            </TouchableOpacity>
         </View>
 
-        {/* Daily Log */}
+        {/* Recent Activity */}
         <View style={tw`mb-6`}>
-          <Text style={tw`text-xl font-bold mb-6 text-on-surface`}>Recent Spend</Text>
+          <Text style={tw`text-xl font-bold mb-6 text-on-surface`}>Recent Activity</Text>
           <View style={tw`gap-4`}>
-            {recentLogs.map((log) => (
-              <View key={log.id} style={tw`flex-row items-center justify-between p-2`}>
-                <View style={tw`flex-row items-center`}>
-                  <View style={tw`w-12 h-12 bg-surface-container-high rounded-full flex items-center justify-center mr-4`}>
-                    <MaterialIcons name="local-cafe" size={24} color={tw.color('on-surface-variant')} />
-                  </View>
-                  <View>
-                    <Text style={tw`font-bold text-sm text-on-surface`}>{log.title}</Text>
-                    <Text style={tw`text-[11px] text-on-surface-variant`}>{log.category} • {new Date(log.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</Text>
-                  </View>
-                </View>
-                <Text style={tw`font-bold text-sm text-on-surface`}>-${log.amount.toFixed(2)}</Text>
-              </View>
-            ))}
+            {recentLogs.length === 0 ? (
+              <Text style={tw`text-on-surface-variant p-4 text-center`}>No transactions yet.</Text>
+            ) : (
+              recentLogs.map((log) => {
+                const isIncome = log.type === 'income';
+                return (
+                  <TouchableOpacity key={log.id} onPress={() => openEditModal(log)} style={tw`flex-row items-center justify-between p-2`}>
+                    <View style={tw`flex-row items-center flex-1`}>
+                      <View style={tw`w-12 h-12 bg-surface-container-high rounded-full flex items-center justify-center mr-4`}>
+                        <MaterialIcons name={categoryIcon(log.category)} size={24} color={tw.color('on-surface-variant')} />
+                      </View>
+                      <View style={tw`flex-1`}>
+                        <Text style={tw`font-bold text-sm text-on-surface`}>{log.title}</Text>
+                        <Text style={tw`text-[11px] text-on-surface-variant`}>{log.category} • {new Date(log.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</Text>
+                      </View>
+                    </View>
+                    <Text style={[tw`font-bold text-sm`, isIncome ? tw`text-primary` : tw`text-on-surface`]}>
+                      {isIncome ? '+' : '-'}${log.amount.toFixed(2)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })
+            )}
           </View>
         </View>
       </ScrollView>
 
       {/* Floating Action Button */}
-      <TouchableOpacity onPress={() => handleAddTransaction('Payment')} style={tw`absolute right-6 bottom-28 w-14 h-14 bg-primary rounded-full items-center justify-center z-50 shadow-lg`}>
+      <TouchableOpacity onPress={() => openAddModal('expense')} style={tw`absolute right-6 bottom-28 w-14 h-14 bg-primary rounded-full items-center justify-center z-50 shadow-lg`}>
         <MaterialIcons name="add" size={32} color={tw.color('on-primary')} />
       </TouchableOpacity>
 
@@ -222,6 +264,14 @@ export default function DashboardScreen({ setCurrentScreen }) {
           <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Profile</Text>
         </TouchableOpacity>
       </View>
+
+      <AddTransactionModal
+        visible={modalVisible}
+        transaction={editing}
+        initialType={initialType}
+        onClose={() => setModalVisible(false)}
+        onSaved={handleSaved}
+      />
     </SafeAreaView>
   );
 }

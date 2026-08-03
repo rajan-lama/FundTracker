@@ -1,9 +1,86 @@
-import React from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, Dimensions } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, Modal, TextInput, Alert } from 'react-native';
 import tw from '../../tw';
 import { MaterialIcons } from '@expo/vector-icons';
+import { getTransactions, getSetting, setSetting, getSyncMeta } from '../database';
+import { syncNow } from '../sync';
 
-export default function ProfileScreen({ setCurrentScreen }) {
+export default function ProfileScreen({ setCurrentScreen, onLogout }) {
+  const [weekData, setWeekData] = useState([0, 0, 0, 0]);
+  const [monthlyNet, setMonthlyNet] = useState(0);
+  const [totalSaved, setTotalSaved] = useState(0);
+  const [goal, setGoal] = useState(4500);
+  const [goalModalVisible, setGoalModalVisible] = useState(false);
+  const [goalInput, setGoalInput] = useState('');
+  const [lastSync, setLastSync] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+
+  const loadStats = useCallback(async () => {
+    const logs = await getTransactions();
+    const g = parseFloat(await getSetting('savings_goal', '4500')) || 4500;
+    setGoal(g);
+    const ls = await getSyncMeta('last_synced_at', null);
+    setLastSync(ls);
+
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const weeks = [0, 0, 0, 0];
+    let monthNet = 0;
+    let allTimeSaved = 0;
+
+    logs.forEach(l => {
+      const delta = l.type === 'income' ? l.amount : -l.amount;
+      allTimeSaved += delta;
+      const d = new Date(l.date);
+      if (d >= monthStart && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
+        monthNet += delta;
+        const week = Math.min(Math.floor((d.getDate() - 1) / 7), 3);
+        weeks[week] += delta;
+      }
+    });
+
+    setWeekData(weeks);
+    setMonthlyNet(monthNet);
+    setTotalSaved(Math.max(allTimeSaved, 0));
+  }, []);
+
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
+
+  const openGoalModal = () => {
+    setGoalInput(String(goal));
+    setGoalModalVisible(true);
+  };
+
+  const saveGoal = async () => {
+    const parsed = parseFloat(goalInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      Alert.alert('Invalid Goal', 'Please enter a positive amount.');
+      return;
+    }
+    await setSetting('savings_goal', parsed);
+    setGoal(parsed);
+    setGoalModalVisible(false);
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    const res = await syncNow();
+    if (res.status === 'synced') setLastSync(res.serverTime);
+    setSyncing(false);
+    Alert.alert(
+      res.status === 'synced' ? 'Sync Complete' : 'Offline',
+      res.status === 'synced'
+        ? 'Your data is up to date.'
+        : 'Could not reach the server. Your changes are saved locally and will sync when you are back online.',
+    );
+  };
+
+  const progressPct = Math.min((monthlyNet / goal) * 100, 100);
+  const remaining = Math.max(goal - monthlyNet, 0);
+  const maxWeek = Math.max(...weekData.map(Math.abs), goal / 4, 1);
+
   return (
     <SafeAreaView style={tw`flex-1 bg-surface`}>
       {/* TopAppBar */}
@@ -55,42 +132,76 @@ export default function ProfileScreen({ setCurrentScreen }) {
           <View style={tw`flex-row items-center justify-between mb-8`}>
             <View>
               <Text style={tw`font-bold text-xl text-on-surface`}>Monthly Savings Goal</Text>
-              <Text style={tw`text-on-surface-variant text-sm`}>Target: $4,500.00</Text>
+              <Text style={tw`text-on-surface-variant text-sm`}>Target: ${goal.toFixed(2)}</Text>
+              <Text style={tw`text-on-surface-variant text-xs mt-1`}>All-time saved: ${totalSaved.toFixed(2)}</Text>
             </View>
             <View style={tw`items-end`}>
-              <Text style={tw`text-3xl font-extrabold text-primary`}>$3,820</Text>
-              <Text style={tw`text-primary-container font-bold text-xs uppercase tracking-tighter`}>85% Achieved</Text>
+              <Text style={tw`text-3xl font-extrabold text-primary`}>${Math.max(monthlyNet, 0).toFixed(2)}</Text>
+              <Text style={tw`text-primary-container font-bold text-xs uppercase tracking-tighter`}>{progressPct.toFixed(0)}% Achieved</Text>
             </View>
           </View>
-          
-          {/* Custom Data Visualization */}
+
+          {/* Weekly Savings Bars */}
           <View style={tw`flex-row items-end justify-between h-48 gap-3`}>
-            {[30, 55, 85, 0].map((height, i) => (
-              <View key={i} style={tw`flex-1 flex-col items-center gap-3 h-full justify-end`}>
-                {height > 0 ? (
-                  <View style={tw`w-full bg-surface-container-low rounded-t-lg h-[${height}%] relative overflow-hidden`}>
-                    <View style={tw`absolute bottom-0 w-full ${i === 2 ? 'bg-primary' : 'bg-primary-container'} h-full rounded-t-lg`} />
-                  </View>
-                ) : (
-                  <View style={tw`w-full bg-surface-container-low rounded-t-lg h-full relative`}>
-                    <View style={tw`absolute bottom-0 w-full border-t-2 border-dashed border-outline-variant h-full`} />
-                  </View>
-                )}
-                <Text style={tw`text-[10px] font-bold ${i === 2 ? 'text-primary' : 'text-on-surface-variant'} uppercase`}>Wk {i+1}</Text>
-              </View>
-            ))}
+            {weekData.map((value, i) => {
+              const pct = value > 0 ? Math.min((value / maxWeek) * 100, 100) : 0;
+              return (
+                <View key={i} style={tw`flex-1 flex-col items-center gap-3 h-full justify-end`}>
+                  {pct > 0 ? (
+                    <View style={tw`w-full bg-surface-container-low rounded-t-lg h-full relative overflow-hidden`}>
+                      <View style={[tw`absolute bottom-0 w-full bg-primary h-full rounded-t-lg`, { height: `${pct}%` }]} />
+                    </View>
+                  ) : (
+                    <View style={tw`w-full bg-surface-container-low rounded-t-lg h-full relative`}>
+                      <View style={tw`absolute bottom-0 w-full border-t-2 border-dashed border-outline-variant h-full`} />
+                    </View>
+                  )}
+                  <Text style={tw`text-[10px] font-bold text-on-surface-variant uppercase`}>Wk {i+1}</Text>
+                </View>
+              );
+            })}
           </View>
 
           {/* Ribbon Progress Bar */}
           <View style={tw`mt-8 gap-2`}>
             <View style={tw`flex-row justify-between`}>
               <Text style={tw`text-xs font-bold uppercase tracking-wider text-on-surface-variant`}>Progress to Milestone</Text>
-              <Text style={tw`text-xs font-bold uppercase tracking-wider text-on-surface-variant`}>$680 to go</Text>
+              <Text style={tw`text-xs font-bold uppercase tracking-wider text-on-surface-variant`}>${remaining.toFixed(2)} to go</Text>
             </View>
             <View style={tw`h-3 w-full bg-primary-fixed-dim bg-opacity-30 rounded-full overflow-hidden`}>
-              <View style={tw`h-full w-[85%] bg-primary rounded-full`} />
+              <View style={[tw`h-full bg-primary rounded-full`, { width: `${progressPct}%` }]} />
             </View>
           </View>
+
+          <TouchableOpacity onPress={openGoalModal} style={tw`mt-6 flex-row items-center justify-center py-3 rounded-xl bg-surface-container-low`}>
+            <MaterialIcons name="edit" size={18} color={tw.color('primary')} style={tw`mr-2`} />
+            <Text style={tw`font-bold text-primary`}>Edit Goal</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Data Sync */}
+        <View style={tw`bg-surface-container-lowest p-6 rounded-xl border border-outline-variant border-opacity-10 mt-6`}>
+          <View style={tw`flex-row items-center justify-between mb-4`}>
+            <View style={tw`flex-row items-center gap-3`}>
+              <View style={tw`w-10 h-10 rounded-xl bg-primary-container bg-opacity-30 items-center justify-center`}>
+                <MaterialIcons name="cloud-sync" size={20} color={tw.color('primary')} />
+              </View>
+              <View>
+                <Text style={tw`font-bold text-on-surface`}>Data Sync</Text>
+                <Text style={tw`text-xs text-on-surface-variant`}>
+                  Last synced: {lastSync ? new Date(lastSync).toLocaleString() : 'Never'}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity onPress={handleSync} disabled={syncing} style={tw`bg-primary px-4 py-2 rounded-full`}>
+              <Text style={tw`text-on-primary text-xs font-bold uppercase tracking-wider`}>
+                {syncing ? 'Syncing...' : 'Sync Now'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={tw`text-xs text-on-surface-variant`}>
+            Works offline. Changes are stored locally and synced automatically when you are back online.
+          </Text>
         </View>
 
         {/* Quick Links / Settings */}
@@ -116,27 +227,34 @@ export default function ProfileScreen({ setCurrentScreen }) {
           ))}
         </View>
 
+        <TouchableOpacity onPress={onLogout} style={tw`flex-row items-center justify-center py-4 rounded-xl bg-error-container mt-6`}>
+          <MaterialIcons name="logout" size={18} color={tw.color('on-error-container')} style={tw`mr-2`} />
+          <Text style={tw`font-bold text-on-error-container`}>Sign Out</Text>
+        </TouchableOpacity>
       </ScrollView>
 
-      {/* BottomNavBar */}
-      <View style={tw`absolute bottom-0 left-0 w-full flex-row justify-around items-center px-4 pb-8 pt-4 bg-surface-container-lowest border-t border-outline-variant border-opacity-20 z-50 rounded-t-3xl`}>
-        <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={tw`items-center justify-center px-5 py-2`}>
-          <MaterialIcons name="dashboard" size={24} color={tw.color('secondary')} />
-          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Dashboard</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => setCurrentScreen('transactions')} style={tw`items-center justify-center px-5 py-2`}>
-          <MaterialIcons name="receipt-long" size={24} color={tw.color('secondary')} />
-          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Transactions</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => setCurrentScreen('budget')} style={tw`items-center justify-center px-5 py-2`}>
-          <MaterialIcons name="account-balance-wallet" size={24} color={tw.color('secondary')} />
-          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Budget</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => setCurrentScreen('profile')} style={tw`items-center justify-center bg-surface-container text-primary rounded-2xl px-5 py-2`}>
-          <MaterialIcons name="person" size={24} color={tw.color('primary')} />
-          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-primary`}>Profile</Text>
-        </TouchableOpacity>
-      </View>
+      {/* Edit Goal Modal */}
+      <Modal visible={goalModalVisible} transparent animationType="fade" onRequestClose={() => setGoalModalVisible(false)}>
+        <View style={tw`flex-1 bg-black bg-opacity-40 items-center justify-center px-8`}>
+          <View style={tw`bg-surface rounded-2xl p-6 w-full max-w-sm`}>
+            <Text style={tw`text-xl font-extrabold text-on-surface mb-4`}>Monthly Savings Goal</Text>
+            <View style={tw`flex-row items-center bg-surface-container-low rounded-xl px-4 border border-outline-variant border-opacity-20 mb-5`}>
+              <Text style={tw`text-lg font-bold text-on-surface-variant mr-2`}>$</Text>
+              <TextInput
+                value={goalInput}
+                onChangeText={setGoalInput}
+                keyboardType="decimal-pad"
+                placeholder="4500"
+                placeholderTextColor={tw.color('on-surface-variant')}
+                style={tw`flex-1 py-4 text-on-surface text-lg font-bold`}
+              />
+            </View>
+            <TouchableOpacity onPress={saveGoal} style={tw`bg-primary py-4 rounded-xl items-center shadow-lg`}>
+              <Text style={tw`text-on-primary font-bold`}>Save Goal</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

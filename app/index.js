@@ -5,7 +5,11 @@ import DashboardScreen from '../src/screens/DashboardScreen';
 import TransactionsScreen from '../src/screens/TransactionsScreen';
 import ProfileScreen from '../src/screens/ProfileScreen';
 import ReportScreen from '../src/screens/ReportScreen';
+import LoginScreen from '../src/screens/LoginScreen';
+import RegisterScreen from '../src/screens/RegisterScreen';
 import { initDB } from '../src/database';
+import { loadSession, saveSession, clearSession } from '../src/auth';
+import { syncNow } from '../src/sync';
 import tw from '../tw';
 import { MaterialIcons } from '@expo/vector-icons';
 
@@ -13,10 +17,14 @@ export default function AppIndex() {
   const [currentScreen, setCurrentScreen] = useState('dashboard');
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [session, setSession] = useState(null);
+  const [authMode, setAuthMode] = useState('login');
 
   useEffect(() => {
     async function setupApp() {
       await initDB();
+      const saved = await loadSession();
+      setSession(saved);
       authenticate();
     }
     setupApp();
@@ -50,6 +58,17 @@ export default function AppIndex() {
     }
   };
 
+  const handleAuthenticated = (s) => {
+    setSession(s);
+    syncNow(); // fire-and-forget: push local changes to the server
+  };
+
+  const handleLogout = async () => {
+    await clearSession();
+    setSession(null);
+    setAuthMode('login');
+  };
+
   if (!isUnlocked) {
     return (
       <View style={tw`flex-1 bg-surface items-center justify-center p-6`}>
@@ -68,6 +87,25 @@ export default function AppIndex() {
     );
   }
 
+  if (!session) {
+    return authMode === 'register' ? (
+      <RegisterScreen
+        onAuthenticated={handleAuthenticated}
+        onSwitch={() => setAuthMode('login')}
+      />
+    ) : (
+      <LoginScreen
+        onAuthenticated={handleAuthenticated}
+        onSwitch={() => setAuthMode('register')}
+        onOffline={async () => {
+          const offline = { offline: true };
+          await saveSession(offline);
+          setSession(offline);
+        }}
+      />
+    );
+  }
+
   let ScreenComponent;
   switch (currentScreen) {
     case 'dashboard': ScreenComponent = DashboardScreen; break;
@@ -79,7 +117,7 @@ export default function AppIndex() {
 
   return (
     <View style={tw`flex-1`}>
-      <ScreenComponent setCurrentScreen={setCurrentScreen} />
+      <ScreenComponent setCurrentScreen={setCurrentScreen} onLogout={handleLogout} />
     </View>
   );
 }
