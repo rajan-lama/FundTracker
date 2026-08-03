@@ -2,15 +2,14 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, SafeAreaView, TextInput, RefreshControl } from 'react-native';
 import tw from '../../tw';
 import { MaterialIcons } from '@expo/vector-icons';
-import { getTransactions } from '../database';
+import { getTransactions, getCategories } from '../database';
 import AddTransactionModal from '../components/AddTransactionModal';
-import { syncNow } from '../sync';
+import { syncNow, onSyncComplete } from '../sync';
 import { categoryIcon } from '../categories';
-
-const FILTER_CATEGORIES = ['All', 'Food', 'Transport', 'Shopping', 'Housing', 'Entertainment', 'Utilities', 'Health', 'Salary', 'Other'];
 
 export default function TransactionsScreen({ setCurrentScreen }) {
   const [logs, setLogs] = useState([]);
+  const [filterCategories, setFilterCategories] = useState(['All']);
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
   const [refreshing, setRefreshing] = useState(false);
@@ -19,16 +18,26 @@ export default function TransactionsScreen({ setCurrentScreen }) {
   const [initialType, setInitialType] = useState('expense');
 
   const loadLogs = useCallback(async () => {
-    const data = await getTransactions();
+    const [data, cats] = await Promise.all([getTransactions(), getCategories()]);
     setLogs(data);
+    setFilterCategories([
+      'All',
+      ...cats
+        .filter((c) => c.type === 'EXPENSE')
+        .map((c) => c.name),
+    ]);
   }, []);
 
   useEffect(() => {
     loadLogs();
+    syncNow();
+    const unsubscribe = onSyncComplete(loadLogs);
+    return unsubscribe;
   }, [loadLogs]);
 
   const onRefresh = async () => {
     setRefreshing(true);
+    await syncNow();
     await loadLogs();
     setRefreshing(false);
   };
@@ -109,7 +118,7 @@ export default function TransactionsScreen({ setCurrentScreen }) {
               )}
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={tw`flex-row gap-2 py-2`}>
-              {FILTER_CATEGORIES.map(cat => {
+              {filterCategories.map(cat => {
                 const active = activeFilter === cat;
                 return (
                   <TouchableOpacity

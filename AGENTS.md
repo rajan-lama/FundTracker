@@ -18,7 +18,7 @@ Targets iOS, Android, and web (via `react-native-web`).
   - Native (iOS/Android): `expo-sqlite` via `src/database.js`
   - Web: `@react-native-async-storage/async-storage` via `src/database.web.js` (Metro picks the platform file automatically)
 - **Other key deps**: `@expo/vector-icons` (MaterialIcons), `react-native-svg` (ring/charts), `expo-local-authentication` (biometric lock), `expo-haptics`, `expo-image`
-- **Auth & Sync**: The app is **offline-first**. Login/Register authenticate against a small zero-dependency Node sync server (`server/`). All writes go to the local DB first and are flagged `dirty`; a sync engine pushes local changes and pulls remote changes (last-write-wins by `updated_at`) whenever the server is reachable. On the web build, the sync server also serves the exported static bundle same-origin (single port).
+- **Auth & Sync**: The app is **offline-first**. Login/Register authenticate against the deployed Fastify API (`https://app-finflow.wpblockwriter.com/api/v1`, source in `api/`). All writes go to the local DB first and are flagged `dirty`; `syncNow()` (`src/sync.js`) pushes dirty rows and pulls server rows over REST (last-write-wins by `updated_at`), and screens reload automatically when a sync completes via an event bus.
 
 ## Commands
 
@@ -31,11 +31,12 @@ Targets iOS, Android, and web (via `react-native-web`).
 | Run on web (dev) | `npm run web` |
 | Lint | `npm run lint` (expo lint) |
 | Build web export | `npm run build:web` (writes to `dist/`) |
-| Start sync server | `npm run server` (node `server/server.js`, port 4000, serves `dist/` + `/api`) |
+| Legacy static server | `npm run server` (node `server/server.js`, port 4000 — no longer used by the app; see `api/`) |
 | Preview (build + serve) | `npm run preview` |
 | Reset project template | `npm run reset-project` |
+| API dev / build / test | `cd api && npm run dev` / `npm run build` / `npm run test` |
 
-There are **no test scripts** configured. Do not assume a test framework exists.
+There are **no test scripts** configured for the Expo app. Do not assume a test framework exists for the app; the Fastify API in `api/` uses Vitest (`api/test/`).
 
 ## Project Structure
 
@@ -46,19 +47,19 @@ app/
 src/
   database.js           # Native SQLite implementation
   database.web.js       # Web AsyncStorage implementation (same API)
-  config.js             # API base URL (web = same-origin, native = DEV_HOST:4000)
-  api.js                # fetch wrapper for the sync server (`/api/...`)
-  auth.js               # Session persistence (AsyncStorage `@session`)
-  sync.js               # Offline sync engine (push dirty, pull since last_synced_at)
+  config.js             # API base URL (remote Fastify `https://app-finflow.wpblockwriter.com`)
+  api.js                # fetch wrapper for the API (`/api/v1/...`), Bearer auth + 401 auto-refresh
+  auth.js               # Session persistence (AsyncStorage `@session`) + refreshSession()
+  sync.js               # Offline REST sync engine (push dirty, pull server, event bus)
   util.js               # uuid() helper
   screens/
     LoginScreen.js      # Sign-in form (+ "continue offline")
     RegisterScreen.js   # Account creation form
-    DashboardScreen.js  # Daily budget ring, category bento grid, recent activity
+    DashboardScreen.js  # Monthly budget ring, category bento grid, recent activity
     TransactionsScreen.js # Transaction list, working search/filter, add/edit/delete
     ReportScreen.js     # 6-month income-vs-spending chart, derived summary cards
     ProfileScreen.js    # Savings goal (editable), weekly bars, sync card, sign out
-  categories.js         # Category -> MaterialIcons icon mapping
+  categories.js         # Server category names -> MaterialIcons icon/color mapping
   components/
     AddTransactionModal.js # Shared add/edit/delete transaction modal (income vs expense)
 components/             # Mostly leftover Expo template components (hello-wave, themed-*, etc.)
@@ -66,21 +67,27 @@ constants/theme.ts      # Default Expo template colors/fonts (largely unused)
 hooks/                  # use-color-scheme, use-theme-color (template leftovers)
 scripts/reset-project.js
 tw.js                   # twrnc instance with custom Material-3 theme
-server/
-  server.js             # Zero-dependency Node server (register/login/sync API + static `dist/`)
-  store.js              # JSON file persistence helpers
-  data/                 # Runtime data (users.json, tokens.json, per-user stores) — gitignored
+api/                    # Fastify REST API (deployed at app-finflow.wpblockwriter.com)
+  src/routes/           # /api/v1 routes: auth, transactions, categories, budgets, summary, admin
+  src/services/         # Prisma-backed business logic
+  src/plugins/          # jwt auth, config
+  src/utils/            # errors, validate (zod), serialize (BigInt -> number), mappers
+  test/                 # Vitest tests (helpers.ts + per-route suites)
+_legacy/
+  server/
+    server.js             # LEGACY zero-dependency Node server (old sync API + static `dist/`); no longer used by the app
+    store.js              # LEGACY JSON file persistence helpers
 ```
 
 ## Key Conventions
 
 - **Styling**: Use the shared `tw` instance from `../../tw` (top-level `tw.js`) — e.g. `tw\`flex-1 bg-surface\``, `tw.color('primary')`. Reuse the Material-3 tokens defined in `tw.js` (`surface`, `primary`, `on-surface-variant`, `surface-container-lowest`, etc.). Do not hardcode hex colors.
-- **Data access**: Import `getTransactions`, `addTransaction`, `updateTransaction`, `deleteTransaction`, `getSetting`, `setSetting`, `initDB` from `../database`. The web/native split is handled by file suffix (`database.web.js` vs `database.js`), so screens only import from `../database`.
+- **Data access**: Import `getTransactions`, `addTransaction`, `updateTransaction`, `deleteTransaction`, `getSetting`, `setSetting`, `getCategories`, `getCategoriesByType`, `initDB` from `../database`. The web/native split is handled by file suffix (`database.web.js` vs `database.js`), so screens only import from `../database`.
 - **Transactions**: Every transaction has `type` (`'income'` | `'expense'`) plus `title`, `category`, `amount`, `date`. Amounts are always stored **positive**; render income as `+$X.XX` (primary color) and expenses as `-$X.XX`.
-- **Categories**: Reuse `CATEGORIES` and `categoryIcon(name)` from `../categories` for icons; never hardcode icon names in screens.
+- **Categories**: Categories are synced from the server and cached in a local `categories` table. Reuse `CATEGORIES`, `categoryIcon(name)`, `categoryColor(name)` from `../categories`; never hardcode icon names in screens.
 - **Add/edit/delete UX**: Use the shared `AddTransactionModal` (from `../components/AddTransactionModal`) for creating/editing/deleting transactions. It accepts `visible`, `transaction` (null = add), `initialType`, `onClose`, `onSaved`. Tap a list row to edit.
 - **Screen pattern**: Each screen receives `setCurrentScreen` via props for bottom-nav switching. Bottom nav is duplicated inline in every screen (a `TouchableOpacity` per tab). Keep the 4 tabs: Dashboard, Transactions, Budget, Profile.
-- **Refresh**: Screens load data in `useEffect` and also expose pull-to-refresh (`RefreshControl`); reload via the modal's `onSaved` callback after mutations.
+- **Refresh**: Screens load data in `useEffect`, call `syncNow()` on mount, and subscribe to `onSyncComplete(loadData)` from `../sync` so they reload whenever any sync finishes (mount, pull-to-refresh, modal `onSaved`, Sync button). Always return the unsubscribe function as the effect cleanup.
 - **Icons**: Use `MaterialIcons` from `@expo/vector-icons`.
 - **Currency**: Amounts are displayed as `-$X.XX` using `amount.toFixed(2)`. Store amounts as `REAL` (numbers) in SQLite.
 - **File extension**: New source files are `.js` (matching existing screens); TS config exists but is not enforced.
@@ -93,6 +100,7 @@ server/
 CREATE TABLE IF NOT EXISTS transactions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   uuid TEXT,                          -- stable id across devices (sync key)
+  server_id TEXT,                     -- server transaction id (mirror of server uuid)
   title TEXT NOT NULL,
   category TEXT NOT NULL,
   amount REAL NOT NULL,
@@ -101,6 +109,18 @@ CREATE TABLE IF NOT EXISTS transactions (
   updated_at TEXT,                    -- ISO timestamp, used for last-write-wins sync
   dirty INTEGER NOT NULL DEFAULT 1,   -- 1 = unsynced local change
   deleted INTEGER NOT NULL DEFAULT 0  -- 1 = soft-deleted (tombstone until synced)
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,                -- local uuid (or server id for pulled rows)
+  server_id TEXT,                     -- server category id when synced
+  name TEXT NOT NULL,
+  icon TEXT,
+  color TEXT,
+  type TEXT NOT NULL,                 -- 'INCOME' | 'EXPENSE'
+  updated_at TEXT,
+  dirty INTEGER NOT NULL DEFAULT 1,
+  deleted INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -116,24 +136,25 @@ CREATE TABLE IF NOT EXISTS sync_meta (
 );
 ```
 
-`initDB` runs a migration that adds missing columns (`type`, `uuid`, `updated_at`, `dirty`, `deleted`) to pre-existing tables via `PRAGMA table_info` + `ALTER TABLE`; legacy rows get `uuid = 'legacy-' || id` and `dirty = 1`. Settings keys currently in use: `daily_budget` (dashboard ring, default 100), `savings_goal` (profile, default 4500). `sync_meta` stores `last_synced_at`.
+`initDB` runs a migration that adds missing columns (`type`, `uuid`, `server_id`, `updated_at`, `dirty`, `deleted`) to pre-existing tables via `PRAGMA table_info` + `ALTER TABLE`; legacy rows get `uuid = 'legacy-' || id` and `dirty = 1`. Settings keys currently in use: `daily_budget` (dashboard ring, default 100; mapped to the API's monthly budget for the current month), `savings_goal` (profile, default 4500; local-only). `sync_meta` stores `last_synced_at`.
 
 The web fallback stores the same shape as a JSON array under the AsyncStorage key `@transactions`, a map under `@settings`, and `@sync_meta`; `initDB` normalizes legacy rows.
 
 ## Sync Model
 
 - **Offline-first**: every local write is committed to the local store immediately with `updated_at` set and `dirty = 1`. Deletes are soft (tombstone) so they can replicate.
-- **`syncNow()`** (`src/sync.js`) pushes dirty transactions/settings to `POST /api/sync`, applies returned changes (`dirty = 0`), purges synced tombstones, and records `last_synced_at`. It returns `{ status: 'synced' | 'offline' }` and is safe to call when the server is unreachable.
-- **Conflict resolution**: last-write-wins by `updated_at`. A local row that is `dirty` and newer than the remote copy wins and will be pushed on the next sync.
-- **Auth**: session `{ token, user }` persisted under AsyncStorage `@session`; API calls send `Authorization: Bearer <token>`. `app/index.js` shows Login/Register when no session exists; "Continue offline" lets users work locally without an account.
-- **Server** (`server/server.js`): zero-dependency Node server. Per-user JSON stores under `server/data/`, `scrypt` password hashing, bearer tokens persisted to `tokens.json`, serves the static web export from `dist/` when present.
+- **`syncNow()`** (`src/sync.js`) runs one pipeline: pull categories → push dirty categories → push dirty transactions → push budget setting → pull transactions (paginated) → pull budget status → record `last_synced_at`. It returns `{ status: 'synced' | 'offline', ... }`, is safe to call when the server is unreachable, and concurrent calls share a single in-flight run.
+- **Idempotency**: transaction creates send the local `uuid` as the `x-client-uuid` header; the server reuses it as the transaction id so a push whose response is lost never duplicates on retry.
+- **Conflict resolution**: local dirty rows are pushed first and always win (last-write-wins by `updated_at` on the server). After pushing, the server is the source for the pull; `reconcileServerDeletes` removes local rows that are neither dirty nor present on the server.
+- **Event bus**: `onSyncComplete(cb)` (`src/sync.js`) registers a callback fired after every `syncNow()` finishes (success or failure). Screens use it to reload from the local DB, which is how server data reaches the UI.
+- **Auth**: session `{ user, accessToken, refreshToken }` persisted under AsyncStorage `@session`; API calls send `Authorization: Bearer <accessToken>` and `src/api.js` transparently refreshes once on 401 via `refreshSession()`. `app/index.js` shows Login/Register when no usable session exists; "Continue offline" lets users work locally without an account.
 
 ## Known Gotchas
 
 - The daily budget (`daily_budget` setting) has no dedicated settings UI yet — it defaults to 100 and is only changeable in the DB directly. The savings goal is editable in Profile.
 - `app/index.js` gates the whole app behind `expo-local-authentication`; on web (no hardware) it auto-unlocks.
-- Screens cache data in state and only reload on mount / pull-to-refresh / modal `onSaved`; switching tabs does not auto-refresh other tabs.
+- Screens cache data in state and only reload on mount / pull-to-refresh / modal `onSaved` / sync-complete events; switching tabs does not auto-refresh other tabs.
 - Template leftovers (`components/hello-wave.tsx`, `themed-*`, `hooks/use-theme-color.ts`, `constants/theme.ts`) are unused; `README.md` still describes the default Expo starter.
 - There is no navigation between `expo-router` routes — everything lives in `app/index.js` behind a single `Stack`.
-- Profile and Report screens use mock profile data (name, avatar, member badges); only financial figures are derived from real transactions.
-- The sync server uses last-write-wins only — no field-level merge or conflict UI. Server data under `server/data/` is gitignored and not included in builds.
+- Profile shows the logged-in user's name/email from the session, but the avatar and member badges are still mock; Report uses mock profile data. Only financial figures are derived from real transactions.
+- The API sync uses last-write-wins only — no field-level merge or conflict UI. Server data under `server/data/` (legacy) is gitignored and not included in builds.

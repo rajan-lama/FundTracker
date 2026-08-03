@@ -4,6 +4,7 @@ import tw from '../../tw';
 import { MaterialIcons } from '@expo/vector-icons';
 import { getTransactions } from '../database';
 import { categoryIcon } from '../categories';
+import { syncNow, onSyncComplete } from '../sync';
 
 export default function ReportScreen({ setCurrentScreen }) {
   const [chartData, setChartData] = useState([]);
@@ -73,6 +74,9 @@ export default function ReportScreen({ setCurrentScreen }) {
 
   useEffect(() => {
     loadStats();
+    syncNow();
+    const unsubscribe = onSyncComplete(loadStats);
+    return unsubscribe;
   }, [loadStats]);
 
   const onRefresh = async () => {

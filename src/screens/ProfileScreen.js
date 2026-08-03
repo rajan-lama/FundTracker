@@ -3,9 +3,11 @@ import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, Modal, T
 import tw from '../../tw';
 import { MaterialIcons } from '@expo/vector-icons';
 import { getTransactions, getSetting, setSetting, getSyncMeta } from '../database';
-import { syncNow } from '../sync';
+import { loadSession } from '../auth';
+import { syncNow, onSyncComplete } from '../sync';
 
 export default function ProfileScreen({ setCurrentScreen, onLogout }) {
+  const [user, setUser] = useState(null);
   const [weekData, setWeekData] = useState([0, 0, 0, 0]);
   const [monthlyNet, setMonthlyNet] = useState(0);
   const [totalSaved, setTotalSaved] = useState(0);
@@ -16,6 +18,8 @@ export default function ProfileScreen({ setCurrentScreen, onLogout }) {
   const [syncing, setSyncing] = useState(false);
 
   const loadStats = useCallback(async () => {
+    const session = await loadSession();
+    setUser(session?.user || null);
     const logs = await getTransactions();
     const g = parseFloat(await getSetting('savings_goal', '4500')) || 4500;
     setGoal(g);
@@ -46,6 +50,9 @@ export default function ProfileScreen({ setCurrentScreen, onLogout }) {
 
   useEffect(() => {
     loadStats();
+    syncNow();
+    const unsubscribe = onSyncComplete(loadStats);
+    return unsubscribe;
   }, [loadStats]);
 
   const openGoalModal = () => {
@@ -72,9 +79,10 @@ export default function ProfileScreen({ setCurrentScreen, onLogout }) {
     Alert.alert(
       res.status === 'synced' ? 'Sync Complete' : 'Offline',
       res.status === 'synced'
-        ? 'Your data is up to date.'
+        ? 'Your data is up to date with the server.'
         : 'Could not reach the server. Your changes are saved locally and will sync when you are back online.',
     );
+    loadStats();
   };
 
   const progressPct = Math.min((monthlyNet / goal) * 100, 100);
@@ -110,11 +118,11 @@ export default function ProfileScreen({ setCurrentScreen, onLogout }) {
               />
             </View>
             <View>
-              <Text style={tw`text-3xl font-extrabold text-on-surface tracking-tight`}>Alex Rivers</Text>
-              <Text style={tw`text-on-surface-variant text-lg`}>alex.rivers@emeraldledger.io</Text>
+              <Text style={tw`text-3xl font-extrabold text-on-surface tracking-tight`}>{user?.name || 'Naturalist User'}</Text>
+              <Text style={tw`text-on-surface-variant text-lg`}>{user?.email || ''}</Text>
               <View style={tw`mt-3 flex-row items-center gap-2 flex-wrap`}>
                 <View style={tw`bg-primary bg-opacity-10 px-3 py-1 rounded-full`}>
-                  <Text style={tw`text-primary text-xs font-bold tracking-widest uppercase`}>Premium Member</Text>
+                  <Text style={tw`text-primary text-xs font-bold tracking-widest uppercase`}>Synced Member</Text>
                 </View>
                 <View style={tw`bg-secondary-container bg-opacity-50 px-3 py-1 rounded-full`}>
                   <Text style={tw`text-on-secondary-container text-xs font-bold tracking-widest uppercase`}>Investor</Text>
@@ -200,7 +208,7 @@ export default function ProfileScreen({ setCurrentScreen, onLogout }) {
             </TouchableOpacity>
           </View>
           <Text style={tw`text-xs text-on-surface-variant`}>
-            Works offline. Changes are stored locally and synced automatically when you are back online.
+            Works offline. Your transactions and budget sync to your account when you are back online.
           </Text>
         </View>
 

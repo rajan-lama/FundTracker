@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import tw from '../../tw';
 import { MaterialIcons } from '@expo/vector-icons';
-import { addTransaction, updateTransaction, deleteTransaction } from '../database';
+import { addTransaction, updateTransaction, deleteTransaction, getCategoriesByType } from '../database';
 import { CATEGORIES } from '../categories';
 
 export default function AddTransactionModal({ visible, transaction, initialType, onClose, onSaved }) {
@@ -14,15 +14,42 @@ export default function AddTransactionModal({ visible, transaction, initialType,
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('Other');
   const [type, setType] = useState('expense');
+  const [categoryOptions, setCategoryOptions] = useState([]);
+
+  const upperType = type === 'income' ? 'INCOME' : 'EXPENSE';
 
   useEffect(() => {
-    if (visible) {
-      setTitle(transaction?.title || '');
-      setAmount(transaction ? String(transaction.amount) : '');
-      setCategory(transaction?.category || 'Other');
-      setType(transaction?.type || initialType || 'expense');
-    }
+    if (!visible) return;
+    const initial = transaction?.type || initialType || 'expense';
+    setTitle(transaction?.title || '');
+    setAmount(transaction ? String(transaction.amount) : '');
+    setType(initial);
+    setCategory(transaction?.category || '');
+    loadCategoryOptions(initial);
   }, [visible, transaction, initialType]);
+
+  const loadCategoryOptions = async (forType) => {
+    const upper = forType === 'income' ? 'INCOME' : 'EXPENSE';
+    let fromDb = await getCategoriesByType(upper).catch(() => []);
+    if (!fromDb.length) {
+      fromDb = CATEGORIES.filter((c) => c.type === upper).map((c) => ({
+        name: c.name,
+        icon: c.icon,
+        color: c.color,
+      }));
+    }
+    setCategoryOptions(fromDb);
+    setCategory((prev) => {
+      if (prev && fromDb.some((c) => c.name === prev)) return prev;
+      return fromDb[0]?.name || 'Other';
+    });
+  };
+
+  const switchType = (next) => {
+    setType(next);
+    setCategory('');
+    loadCategoryOptions(next);
+  };
 
   const handleSave = async () => {
     const parsed = parseFloat(amount);
@@ -34,10 +61,11 @@ export default function AddTransactionModal({ visible, transaction, initialType,
       Alert.alert('Invalid Amount', 'Please enter a positive amount.');
       return;
     }
+    const chosen = category || categoryOptions[0]?.name || 'Other';
     if (isEdit) {
-      await updateTransaction(transaction.id, title.trim(), category, parsed, type);
+      await updateTransaction(transaction.id, title.trim(), chosen, parsed, type);
     } else {
-      await addTransaction(title.trim(), category, parsed, type);
+      await addTransaction(title.trim(), chosen, parsed, type);
     }
     onSaved?.();
     onClose?.();
@@ -89,7 +117,7 @@ export default function AddTransactionModal({ visible, transaction, initialType,
             {/* Type toggle */}
             <View style={tw`flex-row bg-surface-container-low rounded-full p-1 mb-5`}>
               <TouchableOpacity
-                onPress={() => setType('expense')}
+                onPress={() => switchType('expense')}
                 style={[tw`flex-1 py-3 rounded-full items-center`, type === 'expense' && tw`bg-primary`]}
               >
                 <Text style={[tw`font-bold text-sm`, type === 'expense' ? tw`text-on-primary` : tw`text-on-surface-variant`]}>
@@ -97,7 +125,7 @@ export default function AddTransactionModal({ visible, transaction, initialType,
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => setType('income')}
+                onPress={() => switchType('income')}
                 style={[tw`flex-1 py-3 rounded-full items-center`, type === 'income' && tw`bg-primary`]}
               >
                 <Text style={[tw`font-bold text-sm`, type === 'income' ? tw`text-on-primary` : tw`text-on-surface-variant`]}>
@@ -133,7 +161,7 @@ export default function AddTransactionModal({ visible, transaction, initialType,
             {/* Category chips */}
             <Text style={tw`text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-2`}>Category</Text>
             <View style={tw`flex-row flex-wrap gap-2 mb-8`}>
-              {CATEGORIES.map((c) => {
+              {categoryOptions.map((c) => {
                 const active = category === c.name;
                 return (
                   <TouchableOpacity
@@ -142,7 +170,7 @@ export default function AddTransactionModal({ visible, transaction, initialType,
                     style={[tw`flex-row items-center px-4 py-2 rounded-full border`,
                       active ? tw`bg-primary border-primary` : tw`bg-surface-container-low border-outline-variant border-opacity-30`]}
                   >
-                    <MaterialIcons name={c.icon} size={16} color={active ? tw.color('on-primary') : tw.color('on-surface-variant')} style={tw`mr-2`} />
+                    <MaterialIcons name={c.icon || 'category'} size={16} color={active ? tw.color('on-primary') : tw.color('on-surface-variant')} style={tw`mr-2`} />
                     <Text style={[tw`text-xs font-bold`, active ? tw`text-on-primary` : tw`text-on-surface-variant`]}>{c.name}</Text>
                   </TouchableOpacity>
                 );

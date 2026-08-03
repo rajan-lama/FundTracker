@@ -1,14 +1,8 @@
-import { Platform } from 'react-native';
+// Remote FinFlow API (deployed). The Fastify API exposes /api/v1/...
+export const API_BASE = 'https://app-finflow.wpblockwriter.com';
 
-// For physical devices / emulators, set DEV_HOST to the dev machine's LAN IP
-// (e.g. '192.168.1.20'). The web build is served same-origin by the sync
-// server, so it uses a relative URL.
-const DEV_HOST = 'localhost';
-const SERVER_PORT = 4000;
+// Mobile (iOS/Android) and web both talk to the remote API directly.
+export const API_URL = `${API_BASE}/api/v1`;
 
-export const API_BASE = Platform.select({
-  web: '',
-  default: `http://${DEV_HOST}:${SERVER_PORT}`,
-});
-
-export const API_URL = `${API_BASE}/api`;
+// Local Fastify API for development against a local server.
+export const LOCAL_API_URL = 'http://localhost:4000/api/v1';

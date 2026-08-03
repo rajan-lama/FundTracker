@@ -10,8 +10,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "build:web": "expo export --platform web",
-    "server": "node server/server.js",
-    "preview": "expo export --platform web && node server/server.js"
+    "server": "node _legacy/server/server.js",
+    "preview": "expo export --platform web && node _legacy/server/server.js"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",

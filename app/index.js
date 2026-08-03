@@ -8,7 +8,7 @@ import ReportScreen from '../src/screens/ReportScreen';
 import LoginScreen from '../src/screens/LoginScreen';
 import RegisterScreen from '../src/screens/RegisterScreen';
 import { initDB } from '../src/database';
-import { loadSession, saveSession, clearSession } from '../src/auth';
+import { loadSession, saveSession, clearSession, sessionUsable } from '../src/auth';
 import { syncNow } from '../src/sync';
 import tw from '../tw';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -23,7 +23,12 @@ export default function AppIndex() {
   useEffect(() => {
     async function setupApp() {
       await initDB();
-      const saved = await loadSession();
+      let saved = await loadSession();
+      // Migrate away from sessions created by the old sync server (no JWT).
+      if (saved && !sessionUsable(saved)) {
+        await clearSession();
+        saved = null;
+      }
       setSession(saved);
       authenticate();
     }

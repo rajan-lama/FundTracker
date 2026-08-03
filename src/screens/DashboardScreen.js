@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, RefreshControl } from 'react-native';
+import { View, Text, Image, ScrollView, TouchableOpacity, SafeAreaView, RefreshControl, Modal, TextInput, Alert } from 'react-native';
 import tw from '../../tw';
 import Svg, { Circle, LinearGradient, Stop, Defs } from 'react-native-svg';
 import { MaterialIcons } from '@expo/vector-icons';
-import { getTransactions, getSetting } from '../database';
+import { getTransactions, getSetting, setSetting } from '../database';
 import AddTransactionModal from '../components/AddTransactionModal';
-import { syncNow } from '../sync';
+import { syncNow, onSyncComplete } from '../sync';
 import { categoryIcon } from '../categories';
 
 export default function DashboardScreen({ setCurrentScreen }) {
@@ -18,18 +18,22 @@ export default function DashboardScreen({ setCurrentScreen }) {
   const [modalVisible, setModalVisible] = useState(false);
   const [editing, setEditing] = useState(null);
   const [initialType, setInitialType] = useState('expense');
+  const [budgetModalVisible, setBudgetModalVisible] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('');
 
   const loadData = useCallback(async () => {
     const logs = await getTransactions();
     const b = parseFloat(await getSetting('daily_budget', '100')) || 100;
     setBudget(b);
 
-    const today = new Date().toDateString();
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     let spentTotal = 0;
     let incomeTotal = 0;
     const catMap = {};
     logs.forEach(l => {
-      if (new Date(l.date).toDateString() === today) {
+      const d = new Date(l.date);
+      if (d >= monthStart) {
         if (l.type === 'income') incomeTotal += l.amount;
         else spentTotal += l.amount;
       }
@@ -50,10 +54,14 @@ export default function DashboardScreen({ setCurrentScreen }) {
 
   useEffect(() => {
     loadData();
+    syncNow();
+    const unsubscribe = onSyncComplete(loadData);
+    return unsubscribe;
   }, [loadData]);
 
   const onRefresh = async () => {
     setRefreshing(true);
+    await syncNow();
     await loadData();
     setRefreshing(false);
   };
@@ -72,6 +80,23 @@ export default function DashboardScreen({ setCurrentScreen }) {
 
   const handleSaved = () => {
     loadData();
+    syncNow();
+  };
+
+  const openBudgetModal = () => {
+    setBudgetInput(String(budget));
+    setBudgetModalVisible(true);
+  };
+
+  const saveBudget = async () => {
+    const parsed = parseFloat(budgetInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      Alert.alert('Invalid Budget', 'Please enter a positive amount.');
+      return;
+    }
+    await setSetting('daily_budget', parsed);
+    setBudget(parsed);
+    setBudgetModalVisible(false);
     syncNow();
   };
 
@@ -129,9 +154,12 @@ export default function DashboardScreen({ setCurrentScreen }) {
               />
             </Svg>
             <View style={tw`absolute flex-col items-center`}>
-              <Text style={tw`text-xs uppercase font-semibold text-on-surface-variant`}>Daily Budget</Text>
-              <Text style={tw`text-4xl font-extrabold tracking-tight mt-1 text-on-surface`}>${budget.toFixed(2)}</Text>
+              <Text style={tw`text-xs uppercase font-semibold text-on-surface-variant`}>Monthly Budget</Text>
+              <TouchableOpacity onPress={openBudgetModal}>
+                <Text style={tw`text-4xl font-extrabold tracking-tight mt-1 text-on-surface`}>${budget.toFixed(2)}</Text>
+              </TouchableOpacity>
               <Text style={tw`text-[10px] uppercase text-primary font-bold mt-2`}>{percentage.toFixed(0)}% Spent</Text>
+              <Text style={tw`text-[10px] text-on-surface-variant mt-1`}>Tap to edit</Text>
             </View>
           </View>
 
@@ -272,6 +300,29 @@ export default function DashboardScreen({ setCurrentScreen }) {
         onClose={() => setModalVisible(false)}
         onSaved={handleSaved}
       />
+
+      {/* Edit Budget Modal */}
+      <Modal visible={budgetModalVisible} transparent animationType="fade" onRequestClose={() => setBudgetModalVisible(false)}>
+        <View style={tw`flex-1 bg-black bg-opacity-40 items-center justify-center px-8`}>
+          <View style={tw`bg-surface rounded-2xl p-6 w-full max-w-sm`}>
+            <Text style={tw`text-xl font-extrabold text-on-surface mb-4`}>Monthly Budget</Text>
+            <View style={tw`flex-row items-center bg-surface-container-low rounded-xl px-4 border border-outline-variant border-opacity-20 mb-5`}>
+              <Text style={tw`text-lg font-bold text-on-surface-variant mr-2`}>$</Text>
+              <TextInput
+                value={budgetInput}
+                onChangeText={setBudgetInput}
+                keyboardType="decimal-pad"
+                placeholder="1000.00"
+                placeholderTextColor={tw.color('on-surface-variant')}
+                style={tw`flex-1 py-4 text-on-surface text-lg font-bold`}
+              />
+            </View>
+            <TouchableOpacity onPress={saveBudget} style={tw`bg-primary py-4 rounded-xl items-center shadow-lg`}>
+              <Text style={tw`text-on-primary font-bold`}>Save Budget</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
