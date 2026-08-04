@@ -263,6 +263,26 @@ export default function ProfileScreen({ setCurrentScreen, onLogout }) {
           </View>
         </View>
       </Modal>
+
+      {/* BottomNavBar */}
+      <View style={tw`absolute bottom-0 left-0 w-full flex-row justify-around items-center px-4 pb-8 pt-4 bg-surface-container-lowest border-t border-outline-variant border-opacity-20 z-50 rounded-t-3xl`}>
+        <TouchableOpacity onPress={() => setCurrentScreen('dashboard')} style={tw`items-center justify-center px-5 py-2`}>
+          <MaterialIcons name="dashboard" size={24} color={tw.color('secondary')} />
+          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Dashboard</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setCurrentScreen('transactions')} style={tw`items-center justify-center px-5 py-2`}>
+          <MaterialIcons name="receipt-long" size={24} color={tw.color('secondary')} />
+          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Transactions</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setCurrentScreen('budget')} style={tw`items-center justify-center px-5 py-2`}>
+          <MaterialIcons name="account-balance-wallet" size={24} color={tw.color('secondary')} />
+          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-secondary`}>Budget</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setCurrentScreen('profile')} style={tw`items-center justify-center bg-surface-container text-primary rounded-2xl px-5 py-2`}>
+          <MaterialIcons name="person" size={24} color={tw.color('primary')} />
+          <Text style={tw`text-[11px] font-medium tracking-wide uppercase mt-1 text-primary`}>Profile</Text>
+        </TouchableOpacity>
+      </View>
     </SafeAreaView>
   );
 }
