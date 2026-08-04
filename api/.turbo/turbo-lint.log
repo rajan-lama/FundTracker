@@ -1,0 +1,4 @@
+
+> @finflow/api@0.1.0 lint /Users/fmi-pc-lt-50/cool-budget/apps/api
+> eslint src test --max-warnings 0
+
