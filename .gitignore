@@ -42,5 +42,5 @@ app-example
 /ios
 /android
 
-# server runtime data
-server/data/
+# server runtime data (legacy)
+_legacy/server/data/

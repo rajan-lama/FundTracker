@@ -31,7 +31,7 @@ Targets iOS, Android, and web (via `react-native-web`).
 | Run on web (dev) | `npm run web` |
 | Lint | `npm run lint` (expo lint) |
 | Build web export | `npm run build:web` (writes to `dist/`) |
-| Legacy static server | `npm run server` (node `server/server.js`, port 4000 — no longer used by the app; see `api/`) |
+| Legacy static server | `npm run server` (node `_legacy/server/server.js`, port 4000 — no longer used by the app; see `api/`) |
 | Preview (build + serve) | `npm run preview` |
 | Reset project template | `npm run reset-project` |
 | API dev / build / test | `cd api && npm run dev` / `npm run build` / `npm run test` |
